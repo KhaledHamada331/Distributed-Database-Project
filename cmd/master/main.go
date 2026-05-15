@@ -164,6 +164,28 @@ func safeGetAllTables() ([]*metadata.TableDefinition, error) {
 	defer mu.RUnlock()
 	return manager.GetAllTableDefs()
 }
+
+// safeGetPrimaryNodesForTable returns the unique set of primary node IDs
+// responsible for all shards of the given table. Using only primary nodes
+// during fan-out queries prevents duplicate rows caused by replication.
+func safeGetPrimaryNodesForTable(tableName string) ([]string, error) {
+	mu.RLock()
+	defer mu.RUnlock()
+	mappings, err := manager.GetAllShardMappings(tableName)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]struct{})
+	var nodes []string
+	for _, m := range mappings {
+		if _, ok := seen[m.NodeID]; !ok {
+			seen[m.NodeID] = struct{}{}
+			nodes = append(nodes, m.NodeID)
+		}
+	}
+	return nodes, nil
+}
+
 func safePromoteReplica(failedID string) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -352,19 +374,29 @@ func queryHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sqlStr := fmt.Sprintf("SELECT * FROM %s WHERE %s", db.QuoteIdentifier(req.TableName), clause)
-		var results []map[string]interface{}
+
+		// Fan-out: query every slave node to collect matching rows from all shards.
+		// Each slave stores rows for its PRIMARY shard AND its REPLICA shard in
+		// the same MySQL table (no separation). Querying only "primary nodes" does
+		// not help because with N shards / N nodes every node is a primary for
+		// some shard AND a replica for another — we still get duplicates.
+		//
+		// REAL FIX: collect from all nodes, then deduplicate by primary key.
+		// This guarantees exactly one copy of each row regardless of how many
+		// replicas exist on how many nodes.
+		var raw []map[string]interface{}
 		for _, nodeURL := range getSlavesCopy() {
 			rows, err := querySlave(nodeURL, sqlStr, args)
 			if err != nil {
 				logger.Warn("MASTER", "filter query on %s: %v", nodeURL, err)
 				continue
 			}
-			results = append(results, rows...)
+			raw = append(raw, rows...)
 		}
-		if results == nil {
-			results = []map[string]interface{}{}
-		}
-		logger.Event("MASTER", "QUERY", "table=%s filter='%s' rows=%d", req.TableName, req.Filter, len(results))
+
+		// Deduplicate by primary key value.
+		results := deduplicateByPK(raw, td.PrimaryKey)
+		logger.Event("MASTER", "QUERY", "table=%s filter='%s' raw=%d deduped=%d", req.TableName, req.Filter, len(raw), len(results))
 		writeJSON(w, results)
 		return
 	}
@@ -698,4 +730,32 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// deduplicateByPK removes duplicate rows that arise from replication.
+// Each slave holds rows for BOTH its primary shard AND its replica shard in the
+// same MySQL table (no shard_id column to filter on). When a fan-out query
+// touches multiple slaves the same row can appear from several nodes.
+// We deduplicate by converting the primary-key value to a string and keeping
+// only the first occurrence. Rows without the PK column are kept as-is.
+func deduplicateByPK(rows []map[string]interface{}, pkColumn string) []map[string]interface{} {
+	if len(rows) == 0 {
+		return []map[string]interface{}{}
+	}
+	seen := make(map[string]struct{}, len(rows))
+	out := make([]map[string]interface{}, 0, len(rows))
+	for _, row := range rows {
+		pkVal, hasPK := row[pkColumn]
+		if !hasPK {
+			// No PK column in result — include unconditionally.
+			out = append(out, row)
+			continue
+		}
+		key := fmt.Sprintf("%v", pkVal)
+		if _, dup := seen[key]; !dup {
+			seen[key] = struct{}{}
+			out = append(out, row)
+		}
+	}
+	return out
 }
