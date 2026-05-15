@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>Distributed DB</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+<aside class="sidebar" id="sidebar">
+  <div class="sidebar-brand">
+    <div class="brand-icon">⬡</div>
+    <div>
+      <div class="brand-name">DistribDB</div>
+      <div class="brand-sub">Distributed System</div>
+    </div>
+  </div>
+  <nav class="nav">
+    <button class="nav-item active" data-tab="dashboard" id="nav-dashboard">
+      <span class="nav-icon">◈</span> Dashboard
+    </button>
+    <button class="nav-item" data-tab="tables" id="nav-tables">
+      <span class="nav-icon">▦</span> Tables
+    </button>
+    <button class="nav-item" data-tab="data" id="nav-data">
+      <span class="nav-icon">◉</span> Data
+    </button>
+    <button class="nav-item" data-tab="shards" id="nav-shards">
+      <span class="nav-icon">◑</span> Shards
+    </button>
+    <button class="nav-item" data-tab="logs" id="nav-logs">
+      <span class="nav-icon">≡</span> Logs
+    </button>
+  </nav>
+  <div class="sidebar-footer">
+    <div class="status-dot" id="conn-dot"></div>
+    <span id="conn-label">Connecting…</span>
+  </div>
+</aside>
+
+<main class="main">
+  <header class="topbar">
+    <h1 class="page-title" id="page-title">Dashboard</h1>
+    <div class="topbar-right">
+      <label class="token-label">API Token
+        <input id="client-token" class="token-input" value="client-api-key" placeholder="Client API Token"/>
+      </label>
+      <button class="btn btn-primary" id="refresh-btn" onclick="refresh()">↻ Refresh</button>
+    </div>
+  </header>
+
+  <!-- ── DASHBOARD ──────────────────────────────────────── -->
+  <section class="tab active" id="tab-dashboard">
+    <div class="grid-4" id="stats-grid">
+      <div class="stat-card">
+        <div class="stat-icon healthy">◉</div>
+        <div class="stat-val" id="stat-healthy">–</div>
+        <div class="stat-label">Healthy Nodes</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon offline">◌</div>
+        <div class="stat-val" id="stat-offline">–</div>
+        <div class="stat-label">Offline Nodes</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon tables">▦</div>
+        <div class="stat-val" id="stat-tables">–</div>
+        <div class="stat-label">Tables</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon shards">◑</div>
+        <div class="stat-val" id="stat-shards">–</div>
+        <div class="stat-label">Total Shards</div>
+      </div>
+    </div>
+
+    <h2 class="section-title">Node Health</h2>
+    <div class="node-grid" id="node-grid"></div>
+  </section>
+
+  <!-- ── TABLES ─────────────────────────────────────────── -->
+  <section class="tab" id="tab-tables">
+    <div class="card">
+      <h2 class="card-title">Create Table</h2>
+      <div class="form-row">
+        <input id="tbl-name" class="input" placeholder="Table name"/>
+        <input id="tbl-shards" class="input" placeholder="Shard count (default 3)" type="number" min="1" max="9"/>
+      </div>
+      <div id="col-list"></div>
+      <div class="form-row mt-s">
+        <button class="btn btn-outline" onclick="addColumn()">+ Add Column</button>
+        <button class="btn btn-primary" onclick="createTable()">Create Table</button>
+      </div>
+      <div class="result-box" id="tbl-result"></div>
+    </div>
+
+    <h2 class="section-title">Existing Tables</h2>
+    <div id="tables-list"></div>
+  </section>
+
+  <!-- ── DATA ───────────────────────────────────────────── -->
+  <section class="tab" id="tab-data">
+    <div class="card">
+      <h2 class="card-title">Insert Record</h2>
+      <div class="form-row">
+        <input id="ins-table" class="input" placeholder="Table name"/>
+        <input id="ins-key" class="input" placeholder="Primary key value"/>
+      </div>
+      <textarea id="ins-values" class="textarea" placeholder='{"col1":"val1","col2":42}'></textarea>
+      <button class="btn btn-primary mt-s" onclick="insertRecord()">Insert</button>
+      <div class="result-box" id="ins-result"></div>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">Query Records</h2>
+      <div class="form-row">
+        <input id="qry-table" class="input" placeholder="Table name"/>
+        <input id="qry-key" class="input" placeholder="Key (optional)"/>
+        <input id="qry-filter" class="input" placeholder="Filter e.g. age > 18"/>
+      </div>
+      <button class="btn btn-primary" onclick="queryRecords()">Query</button>
+      <div id="qry-result" class="table-wrap"></div>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">Update Record</h2>
+      <div class="form-row">
+        <input id="upd-table" class="input" placeholder="Table name"/>
+        <input id="upd-key" class="input" placeholder="Key value"/>
+      </div>
+      <textarea id="upd-values" class="textarea" placeholder='{"col1":"newval"}'></textarea>
+      <button class="btn btn-warning mt-s" onclick="updateRecord()">Update</button>
+      <div class="result-box" id="upd-result"></div>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">Delete Record</h2>
+      <div class="form-row">
+        <input id="del-table" class="input" placeholder="Table name"/>
+        <input id="del-key" class="input" placeholder="Key value"/>
+      </div>
+      <button class="btn btn-danger mt-s" onclick="deleteRecord()">Delete</button>
+      <div class="result-box" id="del-result"></div>
+    </div>
+  </section>
+
+  <!-- ── SHARDS ─────────────────────────────────────────── -->
+  <section class="tab" id="tab-shards">
+    <h2 class="section-title">Shard Distribution</h2>
+    <div id="shard-view"></div>
+  </section>
+
+  <!-- ── LOGS ───────────────────────────────────────────── -->
+  <section class="tab" id="tab-logs">
+    <div class="log-toolbar">
+      <h2 class="section-title" style="margin:0">Replication Log</h2>
+      <div class="form-row" style="margin:0">
+        <select id="log-limit" class="input" style="width:120px">
+          <option value="20">Last 20</option>
+          <option value="50" selected>Last 50</option>
+          <option value="100">Last 100</option>
+        </select>
+        <button class="btn btn-primary" onclick="loadLogs()">Refresh</button>
+      </div>
+    </div>
+    <div class="log-list" id="log-list"></div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
