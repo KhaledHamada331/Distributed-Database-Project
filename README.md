@@ -36,12 +36,12 @@ DistribDB is a university project implementing a distributed database system usi
   └──────────────────┬──────────────────────┘
                      │ REST (X-Client-Token)
   ┌──────────────────▼──────────────────────┐
-  │          API Gateway  :9090              │
+  │          API Gateway  :9000              │
   │  · Auth  · CORS  · Reverse Proxy        │
   └──────────────────┬──────────────────────┘
                      │ REST (X-API-Token)
   ┌──────────────────▼──────────────────────┐
-  │        Master Node  :8080                │
+  │        Master Node  :8000                │
   │  · Metadata DB (MySQL)                  │
   │  · Shard routing  · Health monitor      │
   │  · Failover promotion                   │
@@ -49,7 +49,7 @@ DistribDB is a university project implementing a distributed database system usi
         │              │              │  (X-Master-Token)
   ┌─────▼────┐   ┌─────▼────┐   ┌────▼─────┐
   │ Slave 1  │   │ Slave 2  │   │ Slave 3  │
-  │  :8081   │   │  :8082   │   │  :8083   │
+  │  :8001   │   │  :8002   │   │  :8003   │
   │  MySQL   │   │  MySQL   │   │  MySQL   │
   └──────────┘   └──────────┘   └──────────┘
 ```
@@ -154,7 +154,7 @@ Edit `start.bat` to set your MySQL credentials, then double-click it.
 
 **Terminal 1 — Slave 1**
 ```powershell
-$env:NODE_ID="slave1"; $env:SLAVE_ADDR=":8081"; $env:SLAVE_DB_NAME="slave1_db"
+$env:NODE_ID="slave1"; $env:SLAVE_ADDR=":8001"; $env:SLAVE_DB_NAME="slave1_db"
 $env:SLAVE_DB_USER="root"; $env:SLAVE_DB_PASS="yourpassword"
 $env:MASTER_API_TOKEN="master-secret-token"
 .\slave.exe
@@ -162,35 +162,35 @@ $env:MASTER_API_TOKEN="master-secret-token"
 
 **Terminal 2 — Slave 2**
 ```powershell
-$env:NODE_ID="slave2"; $env:SLAVE_ADDR=":8082"; $env:SLAVE_DB_NAME="slave2_db"
+$env:NODE_ID="slave2"; $env:SLAVE_ADDR=":8002"; $env:SLAVE_DB_NAME="slave2_db"
 .\slave.exe
 ```
 
 **Terminal 3 — Slave 3**
 ```powershell
-$env:NODE_ID="slave3"; $env:SLAVE_ADDR=":8083"; $env:SLAVE_DB_NAME="slave3_db"
+$env:NODE_ID="slave3"; $env:SLAVE_ADDR=":8003"; $env:SLAVE_DB_NAME="slave3_db"
 .\slave.exe
 ```
 
 **Terminal 4 — Master**
 ```powershell
-$env:MASTER_ADDR=":8080"
+$env:MASTER_ADDR=":8000"
 $env:META_DB_USER="root"; $env:META_DB_PASS="yourpassword"; $env:META_DB_NAME="distributed_meta"
 $env:MASTER_API_TOKEN="master-secret-token"
-$env:SLAVE_NODES="slave1=http://127.0.0.1:8081,slave2=http://127.0.0.1:8082,slave3=http://127.0.0.1:8083"
+$env:SLAVE_NODES="slave1=https://127.0.0.1:8001,slave2=https://127.0.0.1:8002,slave3=https://127.0.0.1:8003"
 .\master.exe
 ```
 
 **Terminal 5 — Gateway**
 ```powershell
-$env:GATEWAY_ADDR=":9090"
-$env:MASTER_URL="http://127.0.0.1:8080"
+$env:GATEWAY_ADDR=":9000"
+$env:MASTER_URL="https://127.0.0.1:8000"
 $env:MASTER_API_TOKEN="master-secret-token"
 $env:CLIENT_API_KEY="client-api-key"
 .\gateway.exe
 ```
 
-Open **http://127.0.0.1:9090** in your browser.
+Open **https://127.0.0.1:9000** in your browser.
 
 ---
 
@@ -198,7 +198,7 @@ Open **http://127.0.0.1:9090** in your browser.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MASTER_ADDR` | `:8080` | Master listen address |
+| `MASTER_ADDR` | `:8000` | Master listen address |
 | `META_DB_USER` | `root` | Master metadata DB user |
 | `META_DB_PASS` | _(empty)_ | Master metadata DB password |
 | `META_DB_NAME` | `distributed_meta` | Master metadata DB name |
@@ -206,16 +206,16 @@ Open **http://127.0.0.1:9090** in your browser.
 | `SLAVE_NODES` | _(3 local slaves)_ | Comma-separated `id=url` pairs |
 | `HEALTH_PERIOD_SECONDS` | `5` | Heartbeat interval |
 | `NODE_ID` | `slave1` | Slave node identifier |
-| `SLAVE_ADDR` | `:8081` | Slave listen address |
+| `SLAVE_ADDR` | `:8001` | Slave listen address |
 | `SLAVE_DB_NAME` | `slave_db` | Slave MySQL database name |
-| `GATEWAY_ADDR` | `:9090` | Gateway listen address |
+| `GATEWAY_ADDR` | `:9000` | Gateway listen address |
 | `CLIENT_API_KEY` | `client-api-key` | Token for GUI/clients |
 
 ---
 
 ## API Endpoints
 
-All endpoints go through the Gateway at `http://127.0.0.1:9090/api/`.  
+All endpoints go through the Gateway at `http://127.0.0.1:9000/api/`.  
 Set header: `X-Client-Token: client-api-key`
 
 | Method | Path | Description |
