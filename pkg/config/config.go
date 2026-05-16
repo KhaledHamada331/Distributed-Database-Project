@@ -72,7 +72,7 @@ func LoadMasterConfig() MasterConfig {
 		dsn = fmt.Sprintf("%s@tcp(%s:%s)/%s?parseTime=true", metaUser, metaHost, metaPort, metaName)
 	}
 
-	// Parse slave nodes: SLAVE_NODES=slave1=http://127.0.0.1:8081,slave2=http://127.0.0.1:8082,...
+	// Parse slave nodes: SLAVE_NODES=slave1=http://127.0.0.1:8001,slave2=http://127.0.0.1:8002,...
 	slaveNodes := make(map[string]string)
 	if raw := os.Getenv("SLAVE_NODES"); raw != "" {
 		for _, part := range strings.Split(raw, ",") {
@@ -84,14 +84,14 @@ func LoadMasterConfig() MasterConfig {
 	}
 	if len(slaveNodes) == 0 {
 		slaveNodes = map[string]string{
-			"slave1": "http://127.0.0.1:8081",
-			"slave2": "http://127.0.0.1:8082",
-			"slave3": "http://127.0.0.1:8083",
+			"slave1": "http://127.0.0.1:8001",
+			"slave2": "http://127.0.0.1:8002",
+			"slave3": "http://127.0.0.1:8003",
 		}
 	}
 
 	return MasterConfig{
-		ListenAddr:   getEnv("MASTER_ADDR", ":8080"),
+		ListenAddr:   getEnv("MASTER_ADDR", ":8000"),
 		MetaDSN:      dsn,
 		SlaveNodes:   slaveNodes,
 		APIToken:     getEnv("MASTER_API_TOKEN", "master-secret-token"),
@@ -118,7 +118,7 @@ func LoadSlaveConfig() SlaveConfig {
 
 	return SlaveConfig{
 		NodeID:         getEnv("NODE_ID", "slave1"),
-		ListenAddr:     getEnv("SLAVE_ADDR", ":8081"),
+		ListenAddr:     getEnv("SLAVE_ADDR", ":8001"),
 		MySQLDSN:       dsn,
 		MasterAPIToken: getEnv("MASTER_API_TOKEN", "master-secret-token"),
 		TLSCertFile:    getEnv("TLS_CERT_FILE", ""),
@@ -129,8 +129,8 @@ func LoadSlaveConfig() SlaveConfig {
 // LoadGatewayConfig loads gateway configuration from environment variables.
 func LoadGatewayConfig() GatewayConfig {
 	return GatewayConfig{
-		ListenAddr:     getEnv("GATEWAY_ADDR", ":9090"),
-		MasterURL:      getEnv("MASTER_URL", "http://127.0.0.1:8080"),
+		ListenAddr:     getEnv("GATEWAY_ADDR", ":9000"),
+		MasterURL:      getEnv("MASTER_URL", "http://127.0.0.1:8000"),
 		MasterAPIToken: getEnv("MASTER_API_TOKEN", "master-secret-token"),
 		ClientAPIKey:   getEnv("CLIENT_API_KEY", "client-api-key"),
 		TLSCertFile:    getEnv("TLS_CERT_FILE", ""),

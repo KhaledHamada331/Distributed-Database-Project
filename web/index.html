@@ -96,6 +96,15 @@
       <div class="result-box" id="tbl-result"></div>
     </div>
 
+    <div class="card mt-s">
+      <h2 class="card-title">Drop Table</h2>
+      <div class="form-row">
+        <input id="drop-tbl-name" class="input" placeholder="Table name"/>
+        <button class="btn btn-danger" onclick="dropTable()">Drop Table</button>
+      </div>
+      <div class="result-box" id="drop-tbl-result"></div>
+    </div>
+
     <h2 class="section-title">Existing Tables</h2>
     <div id="tables-list"></div>
   </section>
@@ -168,6 +177,19 @@
     <div class="log-list" id="log-list"></div>
   </section>
 </main>
+
+<!-- ── MODAL ────────────────────────────────────────────── -->
+<div class="modal-overlay" id="confirm-modal">
+  <div class="modal">
+    <div class="modal-icon">⚠️</div>
+    <h3 class="modal-title">Confirm Drop</h3>
+    <p class="modal-text" id="confirm-text">Are you sure you want to drop this table?</p>
+    <div class="modal-actions">
+      <button class="btn btn-outline" id="modal-cancel">Cancel</button>
+      <button class="btn btn-danger" id="modal-confirm">Drop Table</button>
+    </div>
+  </div>
+</div>
 
 <div class="toast" id="toast"></div>
 

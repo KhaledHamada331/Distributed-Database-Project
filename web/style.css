@@ -363,3 +363,57 @@ tr:hover td { background: rgba(255,255,255,.025); }
   from { opacity: 0; transform: translateY(-4px); }
   to   { opacity: 1; transform: translateY(0); }
 }
+
+/* ── Modal ────────────────────────────────────────────────── */
+.modal-overlay {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.6);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+  z-index: 1000;
+}
+.modal-overlay.show {
+  opacity: 1;
+  pointer-events: auto;
+}
+.modal {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 30px;
+  width: 400px;
+  max-width: 90%;
+  text-align: center;
+  transform: translateY(20px);
+  transition: transform 0.2s;
+  box-shadow: var(--shadow);
+}
+.modal-overlay.show .modal {
+  transform: translateY(0);
+}
+.modal-icon {
+  font-size: 40px;
+  margin-bottom: 15px;
+}
+.modal-title {
+  font-size: 18px;
+  font-weight: 600;
+  margin-bottom: 10px;
+  color: var(--red);
+}
+.modal-text {
+  font-size: 14px;
+  color: var(--text-dim);
+  margin-bottom: 25px;
+}
+.modal-actions {
+  display: flex;
+  justify-content: center;
+  gap: 15px;
+}

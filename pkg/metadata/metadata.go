@@ -89,6 +89,14 @@ func (m *Manager) InitSchema() error {
 			detail     TEXT,
 			created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
 		) ENGINE=InnoDB`,
+
+		`CREATE TABLE IF NOT EXISTS replication_queue (
+			id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+			node_id    VARCHAR(64)  NOT NULL,
+			sql_query  TEXT         NOT NULL,
+			args_json  TEXT         NOT NULL,
+			created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+		) ENGINE=InnoDB`,
 	}
 	for _, s := range stmts {
 		if _, err := m.db.Exec(s); err != nil {
@@ -190,6 +198,28 @@ func (m *Manager) CreateTableDef(tableName string, columns []ColumnDef, shardCou
 	return tx.Commit()
 }
 
+// DropTableDef removes a table definition and its shard mappings.
+func (m *Manager) DropTableDef(tableName string) error {
+	tx, err := m.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`DELETE FROM table_definitions WHERE table_name=?`, tableName); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM shard_mappings WHERE table_name=?`, tableName); err != nil {
+		return err
+	}
+
+	_, _ = tx.Exec(
+		`INSERT INTO replication_log (event_type,table_name,detail) VALUES('DROP_TABLE',?,'table deleted')`,
+		tableName,
+	)
+	return tx.Commit()
+}
+
 // GetTableDef fetches a single table definition by name.
 func (m *Manager) GetTableDef(tableName string) (*TableDefinition, error) {
 	var td TableDefinition
@@ -272,17 +302,21 @@ func (m *Manager) GetAllShardMappings(tableName string) ([]ShardMapping, error) 
 }
 
 // PromoteReplicaForAllTables promotes replica nodes to primary for all shards
-// that were served by failedNodeID.
+// that were served by failedNodeID. It makes the failedNodeID the new replica
+// so that writes during its downtime are queued and replayed when it recovers.
 func (m *Manager) PromoteReplicaForAllTables(failedNodeID string) error {
+	// Step 1: promote replica → primary, and set the failed primary as the new replica.
 	_, err := m.db.Exec(
-		`UPDATE shard_mappings SET node_id=replica_id WHERE node_id=? AND replica_id != ''`,
-		failedNodeID,
+		`UPDATE shard_mappings SET node_id=replica_id, replica_id=? WHERE node_id=? AND replica_id != ''`,
+		failedNodeID, failedNodeID,
 	)
 	if err != nil {
 		return err
 	}
+	// Step 2: For shards where the failed node was already the replica, do nothing.
+	// We want to retain it as the replica so writes are queued.
 	_, _ = m.db.Exec(
-		`INSERT INTO replication_log (event_type,node_id,detail) VALUES('FAILOVER',?,'replica promoted to primary')`,
+		`INSERT INTO replication_log (event_type,node_id,detail) VALUES('FAILOVER',?,'replica promoted, failed node kept as replica for queueing')`,
 		failedNodeID,
 	)
 	return nil
@@ -330,4 +364,67 @@ func ComputeShard(key string, shardCount int) int {
 	h := fnv.New32a()
 	h.Write([]byte(key))
 	return int(h.Sum32()) % shardCount
+}
+
+// EnqueueReplication saves a failed replication write to be retried later.
+func (m *Manager) EnqueueReplication(nodeID, sqlQuery string, args []interface{}) error {
+	argsJSON, err := json.Marshal(args)
+	if err != nil {
+		return err
+	}
+	_, err = m.db.Exec(
+		`INSERT INTO replication_queue (node_id, sql_query, args_json) VALUES (?, ?, ?)`,
+		nodeID, sqlQuery, string(argsJSON),
+	)
+	return err
+}
+
+// GetAndClearQueue retrieves all queued replication writes for a node and deletes them.
+// This is called when a node comes back online to replay missed writes.
+func (m *Manager) GetAndClearQueue(nodeID string) ([]map[string]interface{}, error) {
+	tx, err := m.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.Query(`SELECT id, sql_query, args_json FROM replication_queue WHERE node_id=? ORDER BY id ASC`, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var queued []map[string]interface{}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		var sqlQuery, argsJSON string
+		if err := rows.Scan(&id, &sqlQuery, &argsJSON); err != nil {
+			return nil, err
+		}
+		var args []interface{}
+		if err := json.Unmarshal([]byte(argsJSON), &args); err == nil {
+			queued = append(queued, map[string]interface{}{
+				"sql":  sqlQuery,
+				"args": args,
+			})
+			ids = append(ids, id)
+		}
+	}
+
+	if len(ids) > 0 {
+		// Delete the retrieved items
+		args := make([]interface{}, len(ids))
+		placeholders := make([]string, len(ids))
+		for i, id := range ids {
+			args[i] = id
+			placeholders[i] = "?"
+		}
+		deleteQuery := fmt.Sprintf(`DELETE FROM replication_queue WHERE id IN (%s)`, strings.Join(placeholders, ","))
+		if _, err := tx.Exec(deleteQuery, args...); err != nil {
+			return nil, err
+		}
+	}
+
+	return queued, tx.Commit()
 }

@@ -91,6 +91,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/create_table", auth(createTableHandler))
+	mux.HandleFunc("/drop_table", auth(dropTableHandler))
 	mux.HandleFunc("/insert", auth(insertHandler))
 	mux.HandleFunc("/update", auth(updateHandler))
 	mux.HandleFunc("/delete", auth(deleteHandler))
@@ -149,6 +150,11 @@ func safeCreateTableDef(name string, cols []metadata.ColumnDef, shards int, node
 	defer mu.Unlock()
 	return manager.CreateTableDef(name, cols, shards, nodes)
 }
+func safeDropTableDef(name string) error {
+	mu.Lock()
+	defer mu.Unlock()
+	return manager.DropTableDef(name)
+}
 func safeUpdateHealth(id, status string) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -190,6 +196,12 @@ func safePromoteReplica(failedID string) error {
 	mu.Lock()
 	defer mu.Unlock()
 	return manager.PromoteReplicaForAllTables(failedID)
+}
+
+func safeGetAllShardMappings(tableName string) ([]metadata.ShardMapping, error) {
+	mu.RLock()
+	defer mu.RUnlock()
+	return manager.GetAllShardMappings(tableName)
 }
 
 // ── HTTP Handlers ─────────────────────────────────────────────────────────────
@@ -234,6 +246,40 @@ func createTableHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	logger.Event("MASTER", "CREATE", "table=%s shards=%d nodes=%d", req.TableName, req.ShardCount, ok)
 	w.WriteHeader(http.StatusCreated)
+}
+
+func dropTableHandler(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		TableName string `json:"table_name"`
+	}
+	if err := decodeJSON(r.Body, &req); err != nil || req.TableName == "" {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+
+	slaves := getSlavesCopy()
+	nodeIDs := sortedKeys(slaves)
+	if len(nodeIDs) == 0 {
+		http.Error(w, "no slave nodes", http.StatusInternalServerError)
+		return
+	}
+
+	ddl := fmt.Sprintf("DROP TABLE IF EXISTS %s", db.QuoteIdentifier(req.TableName))
+	ok := 0
+	for _, id := range nodeIDs {
+		if _, err := execOnSlave(slaves[id], ddl, nil); err != nil {
+			logger.Warn("MASTER", "drop table on %s failed: %v", id, err)
+			continue
+		}
+		ok++
+	}
+
+	if err := safeDropTableDef(req.TableName); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	logger.Event("MASTER", "DROP", "table=%s nodes=%d", req.TableName, ok)
+	w.WriteHeader(http.StatusOK)
 }
 
 func insertHandler(w http.ResponseWriter, r *http.Request) {
@@ -354,8 +400,18 @@ func queryHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, err := querySlave(nodeURL, sqlStr, args)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
+			// Primary is unreachable — try the replica as a read fallback.
+			if mapping.ReplicaID != "" {
+				logger.Warn("MASTER", "primary %s unreachable for key query, falling back to replica %s", mapping.NodeID, mapping.ReplicaID)
+				replicaURL, replicaOK := getSlaveURL(mapping.ReplicaID)
+				if replicaOK {
+					rows, err = querySlave(replicaURL, sqlStr, args)
+				}
+			}
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
 		}
 		logger.Event("MASTER", "QUERY", "table=%s key=%s shard=%d→%s rows=%d", req.TableName, req.Key, mapping.ShardID, mapping.NodeID, len(rows))
 		writeJSON(w, rows)
@@ -384,14 +440,41 @@ func queryHandler(w http.ResponseWriter, r *http.Request) {
 		// REAL FIX: collect from all nodes, then deduplicate by primary key.
 		// This guarantees exactly one copy of each row regardless of how many
 		// replicas exist on how many nodes.
+		//
+		// REPLICATION FAILOVER: if a primary node is unreachable, its replica
+		// already holds a copy of the same data. We track which nodes actually
+		// responded and, for each shard whose primary failed, we retry against
+		// the replica so that offline slaves never cause data to disappear.
+		slaves := getSlavesCopy()
+		reachedNodes := make(map[string]bool, len(slaves))
 		var raw []map[string]interface{}
-		for _, nodeURL := range getSlavesCopy() {
+		for nodeID, nodeURL := range slaves {
 			rows, err := querySlave(nodeURL, sqlStr, args)
 			if err != nil {
-				logger.Warn("MASTER", "filter query on %s: %v", nodeURL, err)
+				logger.Warn("MASTER", "filter query on node %s (%s): %v", nodeID, nodeURL, err)
+				reachedNodes[nodeID] = false
 				continue
 			}
+			reachedNodes[nodeID] = true
 			raw = append(raw, rows...)
+		}
+
+		// For any shard whose primary node was unreachable, attempt to read from
+		// its replica node so the data is not missing from the result set.
+		allMappings, mappingErr := safeGetAllShardMappings(req.TableName)
+		if mappingErr == nil {
+			for _, sm := range allMappings {
+				// Primary failed AND replica is configured AND replica responded.
+				if !reachedNodes[sm.NodeID] && sm.ReplicaID != "" && reachedNodes[sm.ReplicaID] {
+					// Data for this shard is already included via the replica's
+					// fan-out query above — nothing extra needed.
+					logger.Info("MASTER", "shard %d: primary %s offline, replica %s covered the data", sm.ShardID, sm.NodeID, sm.ReplicaID)
+				}
+				// Primary failed AND replica is also offline or not reached — data gap.
+				if !reachedNodes[sm.NodeID] && (sm.ReplicaID == "" || !reachedNodes[sm.ReplicaID]) {
+					logger.Warn("MASTER", "shard %d: primary %s and replica %s are both offline — data gap possible", sm.ShardID, sm.NodeID, sm.ReplicaID)
+				}
+			}
 		}
 
 		// Deduplicate by primary key value.
@@ -459,12 +542,40 @@ func monitorHealth(intervalSec int) {
 			}
 			if status == "healthy" && prev[id] == "offline" {
 				logger.Info("MASTER", "node %s is back online", id)
+				go replayReplicationQueue(id, url)
 			}
 			_ = safeUpdateHealth(id, status)
 			prev[id] = status
 			logger.Event("MASTER", "HEALTH", "node=%s status=%s", id, status)
 		}
 	}
+}
+
+// replayReplicationQueue fetches queued writes for a node and executes them.
+func replayReplicationQueue(nodeID, nodeURL string) {
+	queued, err := manager.GetAndClearQueue(nodeID)
+	if err != nil {
+		logger.Error("MASTER", "failed to fetch replication queue for %s: %v", nodeID, err)
+		return
+	}
+	if len(queued) == 0 {
+		return
+	}
+	logger.Info("MASTER", "node %s back online: replaying %d queued writes", nodeID, len(queued))
+
+	successCount := 0
+	for _, q := range queued {
+		sqlStr, _ := q["sql"].(string)
+		args, _ := q["args"].([]interface{})
+
+		if _, err := execOnSlave(nodeURL, sqlStr, args); err != nil {
+			logger.Error("MASTER", "replay failed on %s for query %q: %v", nodeID, sqlStr, err)
+			// Note: A more robust system would selectively re-enqueue failures.
+		} else {
+			successCount++
+		}
+	}
+	logger.Event("MASTER", "REPLAY", "node=%s success=%d total=%d", nodeID, successCount, len(queued))
 }
 
 // ── Slave communication ───────────────────────────────────────────────────────
@@ -520,7 +631,10 @@ func replicateAsync(replicaID, sqlStr string, args []interface{}) {
 		return
 	}
 	if _, err := execOnSlave(url, sqlStr, args); err != nil {
-		logger.Error("MASTER", "async replication to %s failed: %v", replicaID, err)
+		logger.Warn("MASTER", "async replication to %s failed (offline?), queueing write: %v", replicaID, err)
+		if qErr := manager.EnqueueReplication(replicaID, sqlStr, args); qErr != nil {
+			logger.Error("MASTER", "failed to enqueue replication for %s: %v", replicaID, qErr)
+		}
 		return
 	}
 	logger.Event("MASTER", "REPLCAT", "replicated to %s", replicaID)

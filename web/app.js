@@ -145,6 +145,40 @@ async function createTable() {
   }
 }
 
+let tableToDrop = null;
+
+function dropTable() {
+  const name = document.getElementById('drop-tbl-name').value.trim();
+  if (!name) { showResult('drop-tbl-result', 'Table name is required', false); return; }
+  
+  tableToDrop = name;
+  document.getElementById('confirm-text').innerHTML = `Are you sure you want to drop the table <b>${name}</b>?<br/>This action cannot be undone.`;
+  document.getElementById('confirm-modal').classList.add('show');
+}
+
+// Modal event listeners
+document.getElementById('modal-cancel').addEventListener('click', () => {
+  tableToDrop = null;
+  document.getElementById('confirm-modal').classList.remove('show');
+});
+
+document.getElementById('modal-confirm').addEventListener('click', async () => {
+  if (!tableToDrop) return;
+  const name = tableToDrop;
+  tableToDrop = null;
+  document.getElementById('confirm-modal').classList.remove('show');
+
+  const { ok, data } = await api('/drop_table', 'POST', { table_name: name });
+  if (ok) {
+    showResult('drop-tbl-result', `✓ Table "${name}" dropped successfully`, true);
+    toast(`Table "${name}" dropped!`, 'err');
+    document.getElementById('drop-tbl-name').value = '';
+    loadTables();
+  } else {
+    showResult('drop-tbl-result', `✗ ${data}`, false);
+  }
+});
+
 async function loadTables() {
   const { ok, data } = await api('/status');
   if (!ok) return;
