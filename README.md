@@ -57,7 +57,7 @@ DistribDB is a university project implementing a distributed database system usi
 ## Folder Structure
 
 ```
-New folder (2)/
+Distributed-Database-Project/
 ├── cmd/
 │   ├── master/main.go      # Master node
 │   ├── slave/main.go       # Slave node (run 3 instances)
